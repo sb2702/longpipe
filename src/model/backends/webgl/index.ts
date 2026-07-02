@@ -38,6 +38,8 @@ import { CompositeSolidWebGL } from '~/model/backends/webgl/ops/composite_solid.
 import { CompositeImageWebGL } from '~/model/backends/webgl/ops/composite_image.ts'
 import { CompositeImageBilinearWebGL } from '~/model/backends/webgl/ops/composite_image_bilinear.ts'
 import { CompositePassthroughWebGL } from '~/model/backends/webgl/ops/composite_passthrough.ts'
+import { CompositeTransparentWebGL } from '~/model/backends/webgl/ops/composite_transparent.ts'
+import { CompositeMatteWebGL } from '~/model/backends/webgl/ops/composite_matte.ts'
 import { InputWebGL } from '~/model/backends/webgl/ops/input.ts'
 import { GlobalAvgPoolWebGL } from '~/model/backends/webgl/ops/global_avg_pool.ts'
 import { ChannelScaleWebGL } from '~/model/backends/webgl/ops/channel_scale.ts'
@@ -133,6 +135,10 @@ export class WebGLBackend implements Backend {
         new LandmarkOverlayWebGL(this, image, landmarks, box, params),
       FaceTouchup: (frame, landmarks, box, topo, params) =>
         new FaceTouchupWebGL(this, frame, landmarks, box, topo, params),
+      CompositeTransparent: (image, alpha) =>
+        new CompositeTransparentWebGL(this, image, alpha),
+      CompositeMatte: (alpha) =>
+        new CompositeMatteWebGL(this, alpha),
     }
   }
 

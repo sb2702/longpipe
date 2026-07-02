@@ -38,6 +38,8 @@ import { CompositeSolidWebGPU } from "~/model/backends/webgpu/ops/composite_soli
 import { CompositeImageWebGPU } from "~/model/backends/webgpu/ops/composite_image.ts";
 import { CompositeImageBilinearWebGPU } from "~/model/backends/webgpu/ops/composite_image_bilinear.ts";
 import { CompositePassthroughWebGPU } from "~/model/backends/webgpu/ops/composite_passthrough.ts";
+import { CompositeTransparentWebGPU } from "~/model/backends/webgpu/ops/composite_transparent.ts";
+import { CompositeMatteWebGPU } from "~/model/backends/webgpu/ops/composite_matte.ts";
 import { InputWebGPU } from "~/model/backends/webgpu/ops/input.ts";
 import { GlobalAvgPoolWebGPU } from "~/model/backends/webgpu/ops/global_avg_pool.ts";
 import { ChannelScaleWebGPU } from "~/model/backends/webgpu/ops/channel_scale.ts";
@@ -168,6 +170,24 @@ export class WebGPUBackend implements Backend {
       },
       FaceTouchup: (frame, landmarks, box, topo, params, target = "main") => {
         const op = new FaceTouchupWebGPU(this, frame, landmarks, box, topo, params);
+        return {
+          run: () => {
+            op.setOutput(this.getCurrentDisplayTexture(target));
+            op.run();
+          },
+        };
+      },
+      CompositeTransparent: (image, alpha, target = "main") => {
+        const op = new CompositeTransparentWebGPU(this, image, alpha);
+        return {
+          run: () => {
+            op.setOutput(this.getCurrentDisplayTexture(target));
+            op.run();
+          },
+        };
+      },
+      CompositeMatte: (alpha, target = "main") => {
+        const op = new CompositeMatteWebGPU(this, alpha);
         return {
           run: () => {
             op.setOutput(this.getCurrentDisplayTexture(target));
