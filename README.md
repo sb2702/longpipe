@@ -73,6 +73,14 @@ the page really shows, count frames with `requestVideoFrameCallback`
 ([`examples/vanilla-webrtc/fps.js`](examples/vanilla-webrtc/fps.js) does this). `getStats().fps`
 counts frames the output track accepted; a slow `<video>` or encoder can still drop some after that.
 
+## Transparent output
+
+`background: 'transparent'` outputs the subject on a transparent background (premultiplied), with the matte as the
+canvas alpha, so you can put the person over your own scene (a WebGL canvas, the DOM) with no keying.
+`background: 'matte'` outputs the raw matte as a white silhouette, as a debug view or a reusable mask.
+A `MediaStream` video track can't carry alpha, so send these to a page canvas:
+`pipeline.attachPreview(canvas)` + `pipeline.setPreview({ background: 'transparent' })`.
+
 ## Documentation
 
 Full docs live at **[longpipe.dev/docs](https://longpipe.dev/docs)**:

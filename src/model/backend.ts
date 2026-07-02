@@ -391,6 +391,13 @@ export interface Backend {
     // smoothed skin over the frame through the static weight mask. Five GPU
     // passes, zero readback; passthrough when box score < params.thresh.
     FaceTouchup:             (frame: Tensor, landmarks: Tensor, box: Tensor, topo: FaceTopology, params: FaceTouchupParams, target?: RenderTarget) => Presenter;
+    // Transparent: composites image over nothing, using alpha as the canvas
+    // alpha channel — the subject is isolated so whatever sits behind the
+    // canvas shows through. Premultiplied output.
+    CompositeTransparent:    (image: Tensor, alpha: Tensor, target?: RenderTarget) => Presenter;
+    // Matte: renders the raw 1-channel alpha as a premultiplied white
+    // silhouette (rgb = a, alpha = a). Debug view + reusable mask.
+    CompositeMatte:          (alpha: Tensor, target?: RenderTarget) => Presenter;
   };
 
   // Register an additional output canvas under `name` so presenters can target
