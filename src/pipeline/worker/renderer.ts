@@ -378,12 +378,31 @@ export class Renderer {
     while (this.glFences.length >= maxInFlight) {
       const fence = this.glFences.shift()!
       if (gl) await waitForFence(gl, fence)
+      this.noteGpuDone()
     }
   }
+  // getStats().fps counts frames the GPU has FINISHED (not frames submitted),
+  // so an overloaded GPU shows up as low fps for the adaptive controller.
+  // On MSTG the relay also acks frames the generator took (noteDelivered):
+  // then fps counts those, which also covers frames the relay dropped.
+  private framesDoneAt: number[] = []
+  private paced = false
+  private noteGpuDone(): void {
+    if (this.deliveryAcked) return
+    this.framesDoneAt.push(performance.now())
+    this.trim(this.framesDoneAt)
+  }
+  private deliveryAcked = false
+  noteDelivered(): void {
+    if (!this.deliveryAcked) { this.deliveryAcked = true; this.framesDoneAt = [] }
+    this.framesDoneAt.push(performance.now())
+    this.trim(this.framesDoneAt)
+  }
   markSubmitted(): void {
+    this.paced = true
     if (this.backendKind === 'webgpu') {
       const device = (this.backend as unknown as { device?: GPUDevice }).device
-      if (device) this.inFlight.push(device.queue.onSubmittedWorkDone().catch(() => {}))
+      if (device) this.inFlight.push(device.queue.onSubmittedWorkDone().then(() => this.noteGpuDone(), () => {}))
       return
     }
     const gl = this.glContext()
@@ -973,11 +992,14 @@ export class Renderer {
   getStats(): Omit<RendererStats, 'latencyMs'> {
     const now = performance.now()
     this.trimRecent(this.framesRenderedAt, now)
+    this.trimRecent(this.framesDoneAt, now)
     this.trimSamplesAt(this.modelRunSamples,   now)
     this.trimSamplesAt(this.displayRunSamples, now)
     return {
-      // window is 1s, so length = events-per-second
-      fps:        this.framesRenderedAt.length,
+      // window is 1s, so length = events-per-second. Frames delivered to the
+      // output track (MSTG) or finished by the GPU (other outputs, which all
+      // pace on it), not frames submitted.
+      fps:        this.paced ? this.framesDoneAt.length : this.framesRenderedAt.length,
       modelFps:   this.modelRunSamples.length,
       modelMs:    median(this.modelRunSamples.map(s => s.ms)),
       displayMs:  median(this.displayRunSamples.map(s => s.ms)),
