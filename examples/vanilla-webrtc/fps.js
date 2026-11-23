@@ -34,7 +34,12 @@ async function clipStream() {
   const video = document.createElement('video')
   video.muted = true; video.loop = true; video.playsInline = true
   video.src = './assets/media/woman_on_video_call_360p.mp4'
-  await video.play()
+  // In the DOM and visible: Chrome's energy saver pauses detached muted videos.
+  video.style.cssText = 'width:64px;position:fixed;right:0;bottom:0'
+  document.body.append(video)
+  for (let i = 0; ; i++) {
+    try { await video.play(); break } catch (e) { if (i >= 5) throw e; await new Promise((r) => setTimeout(r, 500)) }
+  }
   const canvas = document.createElement('canvas')
   canvas.width = IN.w; canvas.height = IN.h
   const ctx = canvas.getContext('2d')
@@ -125,8 +130,8 @@ async function main() {
     inputFps: mean('inputFps'),
     modelMs: mean('modelMs'),
     latencyMs: mean('latencyMs'),
-    finalPreset: last.preset, finalBackend: last.backend,
-    statsSeries: stats.map((s) => s.fps),
+    finalPreset: last.preset, finalBackend: last.backend, finalOut: last.outputSize ? `${last.outputSize.w}x${last.outputSize.h}` : undefined,
+    statsSeries: stats.map((s) => `${s.fps}${s.preset !== stats[0].preset ? '/' + s.preset : ''}${s.outputSize && s.outputSize.w !== stats[0].outputSize?.w ? '@' + s.outputSize.w : ''}`),
     jank: { lagMax: Math.round(Math.max(0, ...lags)), lagP95: Math.round(pct(lags, 0.95)), longTaskMs: Math.round(longTaskMs), longTasks },
   }
   show(result)
