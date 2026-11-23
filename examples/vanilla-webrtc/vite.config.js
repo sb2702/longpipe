@@ -79,6 +79,8 @@ export default defineConfig(({ mode }) => ({
     ...(mode === 'tunnel' ? { hmr: { clientPort: 443, protocol: 'wss' } } : {}),
     fs: { allow: [REPO] },
   },
+  // index.html (the call example) + fps.html (delivered-fps bench, see fps.js).
+  build: { rollupOptions: { input: { main: resolve(REPO, 'examples/vanilla-webrtc/index.html'), fps: resolve(REPO, 'examples/vanilla-webrtc/fps.html') } } },
   // Longpipe ships its own worker; don't let the dep optimizer touch it.
   optimizeDeps: { exclude: ['longpipe'] },
 }))

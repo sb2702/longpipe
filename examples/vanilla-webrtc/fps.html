@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Longpipe · delivered fps</title>
+  <style>
+    body { margin: 0; padding: 12px; font: 13px/1.4 system-ui, sans-serif; background: #141414; color: #eee; }
+    video { width: 480px; max-width: 100%; aspect-ratio: 16 / 9; background: #000; display: block; }
+    pre { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <video id="out" muted playsinline autoplay></video>
+  <pre id="result">starting…</pre>
+  <script type="module" src="./fps.js"></script>
+</body>
+</html>
