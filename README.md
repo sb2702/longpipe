@@ -55,9 +55,9 @@ and scripts to reproduce everything: **[full analysis](https://github.com/sb2702
 
 ## Low-end devices
 
-On older integrated GPUs (Intel HD/UHD 5xx–6xx), the defaults already pick the smallest preset, use
-WebGL2 on Intel gen 7–11, and the adaptive controller lowers the output resolution (to 0.75×, then
-0.5×) when even `xs` can't hold the frame rate. To pin a light setup yourself:
+On older integrated GPUs (Intel HD/UHD 5xx–6xx), the defaults already pick a small preset, and the
+adaptive controller lowers the output resolution (to 0.75×, then 0.5×) when even `xs` can't hold the
+frame rate. To pin a light setup yourself:
 
 ```js
 new EffectsPipeline(stream, {
