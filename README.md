@@ -53,6 +53,26 @@ Longpipe implements multiple downstream features (face effects, backgrounds) wit
 Methodology, caveats (including where MediaPipe's model is faster, on LiteRT.js), the 720p, WebGL and IoU results,
 and scripts to reproduce everything: **[full analysis](https://github.com/sb2702/longpipe/blob/main/benchmarks/README.md)**.
 
+## Low-end devices
+
+On older integrated GPUs (Intel HD/UHD 5xx–6xx), the defaults already pick the smallest preset, use
+WebGL2 on Intel gen 7–11, and the adaptive controller lowers the output resolution (to 0.75×, then
+0.5×) when even `xs` can't hold the frame rate. To pin a light setup yourself:
+
+```js
+new EffectsPipeline(stream, {
+  preset: 'xs',
+  backend: 'webgl2',                      // 'auto' (default) | 'webgpu' | 'webgl2' | 'none'
+  outputResolution: { w: 640, h: 360 },   // default: the input track's size
+})
+```
+
+Capture the camera at 15 fps on these machines too. In a call, the browser reads every output frame
+back from the GPU for the encoder, so output resolution matters more than the preset. To check what
+the page really shows, count frames with `requestVideoFrameCallback`
+([`examples/vanilla-webrtc/fps.js`](examples/vanilla-webrtc/fps.js) does this). `getStats().fps`
+counts frames the output track accepted; a slow `<video>` or encoder can still drop some after that.
+
 ## Documentation
 
 Full docs live at **[longpipe.dev/docs](https://longpipe.dev/docs)**:
