@@ -78,3 +78,56 @@ describe('InputRateMeter on a 15 fps synthetic source', () => {
     expect(meter.fps()).toBe(15)
   })
 })
+
+describe('AdaptiveController output resolution steps', () => {
+  // xs (cheapest preset), a fps series by time → swaps + output scales applied.
+  async function runXs(fpsAt: (t: number) => number, seconds: number) {
+    const events: string[] = []
+    const t0 = 1_000_000
+    const c = new AdaptiveController({
+      backendKind:    'webgl',
+      initialModel:   'xs',
+      getInputFps:    () => 30,
+      fetchWeights:   async () => new ArrayBuffer(8),
+      getStats:       async () => stats(fpsAt(0)),
+      swapPreset:     async (p) => { events.push(typeof p === 'string' ? p : p.model) },
+      setOutputScale: async (s) => { events.push(`scale ${s}`) },
+    }, t0)
+    for (let t = 0; t <= seconds * 1000; t += 2000) {
+      ;(c as unknown as { opts: { getStats: () => Promise<RendererStats> } }).opts.getStats = async () => stats(fpsAt(t))
+      await c.tick(t0 + t)
+    }
+    return { events, scale: c.outputScale }
+  }
+
+  it('at xs and still slow, steps the output down (1 → 0.75 → 0.5), never below the ladder', async () => {
+    const r = await runXs(() => 5, 60)
+    expect(r.events).toEqual(['scale 0.75', 'scale 0.5'])
+    expect(r.scale).toBe(0.5)
+  })
+
+  it('steps back up after 30 s on target', async () => {
+    // down at 16 s; on target from 20 s (counted after the 10 s cooldown) → up at 56 s
+    const r = await runXs((t) => (t < 20_000 ? 5 : 30), 70)
+    expect(r.events).toEqual(['scale 0.75', 'scale 1'])
+  })
+
+  it('stops stepping up when the bigger size was too slow again', async () => {
+    // down at 16 s, up at 56 s, slow again from 60 s → down at 72 s (< 20 s after
+    // the step up: blocked from now on) → down again at 88 s, and stays there
+    const r = await runXs((t) => (t < 20_000 ? 5 : t < 60_000 ? 30 : 5), 140)
+    expect(r.events).toEqual(['scale 0.75', 'scale 1', 'scale 0.75', 'scale 0.5'])
+    expect(r.scale).toBe(0.5)
+  })
+
+  it('without setOutputScale, xs stays put (previous behaviour)', async () => {
+    const t0 = 1_000_000, events: string[] = []
+    const c = new AdaptiveController({
+      backendKind: 'webgl', initialModel: 'xs', getInputFps: () => 30,
+      fetchWeights: async () => new ArrayBuffer(8), getStats: async () => stats(5),
+      swapPreset: async (p) => { events.push(typeof p === 'string' ? p : p.model) },
+    }, t0)
+    for (let t = 0; t <= 60_000; t += 2000) await c.tick(t0 + t)
+    expect(events).toEqual([])
+  })
+})

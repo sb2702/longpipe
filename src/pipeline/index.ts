@@ -685,7 +685,7 @@ export class Pipeline implements PromiseLike<Pipeline> {
         enabled:     this.desired.enabled,
         backend:     (this.attemptBackend = TUNING.forceBackend ?? workerBackend(this.opts.backend, this.preferBackend)),
         dtype:       this.opts.dtype ?? 'f16',
-        canvasSize:  this.outputSize,
+        canvasSize:  this.scaledOutputSize(),
         debug:       this.opts.debug,
         heartbeatMs: TUNING.heartbeatMs,
         ...input.initFields,
@@ -1301,6 +1301,14 @@ export class Pipeline implements PromiseLike<Pipeline> {
     })
   }
 
+  // Output size after the adaptive controller's scale (OUTPUT_SCALES), even
+  // dimensions (video encoders want them). A restarted worker starts here too.
+  private outputScale = 1
+  private scaledOutputSize(): { w: number; h: number } {
+    const even = (x: number) => Math.max(2, 2 * Math.round((x * this.outputScale) / 2))
+    return this.outputScale === 1 ? this.outputSize : { w: even(this.outputSize.w), h: even(this.outputSize.h) }
+  }
+
   private startAdaptive(): void {
     this.adaptive?.stop()
     this.adaptive = null
@@ -1317,6 +1325,18 @@ export class Pipeline implements PromiseLike<Pipeline> {
         const res = await this.busyCall(() =>
           controller.sendMessage('setPreset', { preset, weights }, [weights], { timeoutMs: TUNING.initTimeoutMs }))
         this.resolvedPreset = res.resolvedPreset
+      },
+      initialOutputScale: this.outputScale,
+      setOutputScale: async (scale) => {
+        const controller = await this.whenOperational('adaptive')
+        const prev = this.outputScale
+        this.outputScale = scale
+        try {
+          await this.busyCall(() => controller.sendMessage('setOutputSize', this.scaledOutputSize()))
+        } catch (err) {
+          this.outputScale = prev
+          throw err
+        }
       },
       onError: (err) => {
         // A swap cut short by a crash is part of that crash, not a new error.
@@ -1432,6 +1452,7 @@ export class Pipeline implements PromiseLike<Pipeline> {
       enabled:    worker?.enabled ?? false,
       inputPath:  this.topology.input,
       outputPath: this.output.path,
+      outputSize: worker?.outputSize ?? this.scaledOutputSize(),
       ...main,
     }
   }
