@@ -10,7 +10,10 @@
 //   'raw'    — a MediaStreamTrackProcessor readable on the camera track
 //              (startup before the GPU worker delivers, no-GPU, GPU loss,
 //              GPU-worker crash/restart)
-//   'worker' — VideoFrames the GPU worker posts on a MessagePort (normal)
+//   'worker' — VideoFrames the GPU worker posts on a MessagePort (normal).
+//              Each is acked on that port once the generator has taken it
+//              (or it was dropped): the worker's back-pressure and its
+//              delivered-fps count.
 //
 // Handoff raw → worker happens after the worker's HANDOFF_AT_FRAME-th frame
 // (its first frames are slow while shaders warm up), exactly like the
@@ -37,12 +40,15 @@ let port = null;       // active GPU-worker frame port
 let workerFrames = 0;
 let framesOut = 0;
 
-function write(frame) {
+// onDone(written) fires once the generator has taken the frame (true) or it
+// was dropped (false). The GPU worker waits for it before taking its next frame.
+function write(frame, onDone) {
   // Drop instead of queueing: a late frame is worse than a skipped one.
-  if (!writer || busy) { frame.close(); return; }
+  if (!writer || busy) { frame.close(); if (onDone) onDone(false); return; }
   busy = true;
   framesOut++;
-  writer.write(frame).then(() => { busy = false; }, () => { busy = false; });
+  const done = (ok) => { busy = false; if (onDone) onDone(ok); };
+  writer.write(frame).then(() => done(true), () => done(false));
 }
 
 function stopReader() {
@@ -96,15 +102,17 @@ onmessage = (e) => {
     const p = d.port;
     port = p;
     workerFrames = 0;
+    // Ack every frame on the port: { written } (see write()).
+    const ack = (written) => { try { p.postMessage({ written }); } catch (e) {} };
     p.onmessage = (ev) => {
       const frame = ev.data.frame;
       if (port !== p) { frame.close(); return; }
       if (rawOn) {
-        if (++workerFrames < HANDOFF_AT_FRAME) { frame.close(); return; }
+        if (++workerFrames < HANDOFF_AT_FRAME) { frame.close(); ack(false); return; }
         rawOn = false;
         postMessage({ type: 'mode', mode: 'worker' });
       }
-      write(frame);
+      write(frame, ack);
     };
     p.start();
   } else if (d.type === 'stats') {
