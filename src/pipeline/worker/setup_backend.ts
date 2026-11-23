@@ -3,7 +3,6 @@
 // when the preferred path isn't available.
 //
 // Decision flow:
-//   0. 'auto' on an older Intel iGPU (weakWebGPUAdapter) skips to WebGL2.
 //   1. If preference is 'webgpu' or 'auto' AND WebGPUBackend.isAvailable():
 //      a. If dtype === 'f16' but no shader-f16, downgrade to f32 silently
 //      b. Try WebGPUBackend.create(); on success, return
@@ -62,9 +61,7 @@ export async function setupBackend(
 
   let lastError: unknown = null
 
-  if (data.backend === 'auto' && await weakWebGPUAdapter()) {
-    log('auto: older Intel iGPU (gen 7-11) → WebGL2 (faster there in calls, issue #5)')
-  } else if (wantWebGPU && await WebGPUBackend.isAvailable()) {
+  if (wantWebGPU && await WebGPUBackend.isAvailable()) {
     const dtype: Dtype = (data.dtype === 'f16' && !(await WebGPUBackend.hasF16Support()))
       ? 'f32'
       : data.dtype
@@ -117,24 +114,4 @@ export async function setupBackend(
 
   const detail = lastError ? ` (last error: ${(lastError as Error).message ?? lastError})` : ''
   throw new Error(`setup_backend: no usable GPU backend${detail}`)
-}
-
-// Intel integrated GPUs up to gen 11 (HD / UHD 6xx, Iris Plus): in a call on
-// an HD 520 (gen 9), WebGL2 delivered 1.5-1.9x WebGPU's fps (xs, 720p and
-// 360p output), and the reporter of issue #5 saw ~2x on a UHD 605. Gen 12+
-// (Iris Xe, Arc) keep WebGPU. Chromium reports e.g. vendor 'intel',
-// architecture 'gen-9'.
-export function isWeakWebGPUAdapter(info: { vendor?: string; architecture?: string } | undefined): boolean {
-  if (!info || info.vendor !== 'intel') return false
-  const m = /^gen-(\d+)/.exec(info.architecture ?? '')
-  return !!m && Number(m[1]) <= 11
-}
-
-async function weakWebGPUAdapter(): Promise<boolean> {
-  try {
-    const adapter = await navigator.gpu?.requestAdapter()
-    return isWeakWebGPUAdapter((adapter as unknown as { info?: GPUAdapterInfo } | null)?.info)
-  } catch {
-    return false
-  }
 }
