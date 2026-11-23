@@ -124,6 +124,7 @@ async function handleCommand(cmd: CmdName, data: unknown): Promise<unknown> {
     case 'setReframe':    return handleSetReframe(data as CmdDataMap['setReframe'])
     case 'reframeNow':    return handleReframeNow()
     case 'setInput':      return handleSetInput(data as CmdDataMap['setInput'])
+    case 'setOutputSize': return handleSetOutputSize(data as CmdDataMap['setOutputSize'])
     case 'debug':         return handleDebug(data as CmdDataMap['debug'])
     default: throw new Error(`unknown cmd: ${cmd}`)
   }
@@ -406,6 +407,13 @@ async function handleSetInput(data: CmdDataMap['setInput']): Promise<void> {
   // Wait for the old pipe to release the sink's lock before piping again.
   await prev?.catch(() => {})
   startInputPipe(input, outputSink)
+}
+
+function handleSetOutputSize({ w, h }: CmdDataMap['setOutputSize']): void {
+  const r = requireRenderer('setOutputSize')
+  const portrait = r.canvas.height > r.canvas.width
+  if (portrait !== (h > w)) r.resizeOutput(h, w)
+  else r.resizeOutput(w, h)
 }
 
 function getStats(): RendererStats | null {

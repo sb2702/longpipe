@@ -39,6 +39,9 @@ export interface CmdDataMap {
   reframeNow:    void
   // Swap the input frame source (camera switch) without touching the output.
   setInput:      { inputReadable?: ReadableStream<VideoFrame>; inputPort?: MessagePort }
+  // Resize the output (adaptive controller). The worker keeps the current
+  // portrait/landscape orientation.
+  setOutputSize: { w: number; h: number }
   // Test hooks (simulate failures). Not used by the SDK itself.
   debug:         { action: 'lose-backend' | 'hang' | 'throw' }
 }
@@ -58,6 +61,7 @@ export interface CmdResponseMap {
   setReframe:    void
   reframeNow:    void
   setInput:      void
+  setOutputSize: void
   debug:         void
 }
 
@@ -142,7 +146,7 @@ export interface PresetSwapResult {
 
 export interface RendererStats {
   // Rolling 1-second window
-  fps:           number    // process() calls per second (≈ source FPS)
+  fps:           number    // frames delivered per second (MSTG: taken by the output track; else finished by the GPU)
   modelFps:      number    // model runs per second
   modelMs:       number    // median model run time (ms)
   displayMs:     number    // median runDisplay time (ms)
@@ -158,6 +162,8 @@ export interface RendererStats {
   inputPath:     string    // 'mstp' | 'rvfc-postmessage'
   outputPath:    string    // 'mstg' | 'transfer-capture' | 'bitmap-shuttle'
   backend:       ActiveBackend
+  // Current output size (the adaptive controller may lower it on slow devices).
+  outputSize?:   { w: number; h: number }
 
   // Pipeline latency (ms, rolling mean over ~1 s): an input frame entering the
   // pipeline → its output frame submitted to the output transport. Starts when

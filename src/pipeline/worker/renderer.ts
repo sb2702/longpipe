@@ -1010,6 +1010,7 @@ export class Renderer {
       inputPath:  this.topology.input,
       outputPath: this.topology.output,
       backend:    this.backendKind === 'webgl' ? 'webgl2' : 'webgpu',
+      outputSize: { w: this.canvas.width, h: this.canvas.height },
     }
   }
 
