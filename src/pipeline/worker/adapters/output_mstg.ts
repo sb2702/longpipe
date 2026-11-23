@@ -28,7 +28,8 @@ export function createMstgOutput(renderer: Renderer, port: MessagePort, onFrame:
   // kept rendering ~25 fps that the relay dropped: wasted GPU time competing
   // with that read-back, and getStats().fps counting them.
   let pendingAck: (() => void) | null = null
-  port.onmessage = () => {
+  port.onmessage = (e: MessageEvent<{ written?: boolean }>) => {
+    if (e.data?.written) renderer.noteDelivered()   // getStats().fps
     const r = pendingAck
     pendingAck = null
     r?.()
