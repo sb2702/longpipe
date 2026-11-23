@@ -33,7 +33,8 @@ export const RELAY_SOURCE = `
 'use strict';
 const HANDOFF_AT_FRAME = 3;
 let writer = null;
-let busy = false;
+let pending = 0;      // generator writes in flight
+const MAX_PENDING = 2; // the GPU worker keeps at most 2 frames outstanding too
 let raw = null;        // reader on the camera (kept across raw ↔ worker switches)
 let rawOn = false;     // raw frames go to the output (else they're dropped)
 let port = null;       // active GPU-worker frame port
@@ -41,13 +42,13 @@ let workerFrames = 0;
 let framesOut = 0;
 
 // onDone(written) fires once the generator has taken the frame (true) or it
-// was dropped (false). The GPU worker waits for it before taking its next frame.
+// was dropped (false). The GPU worker keeps at most 2 frames un-acked.
 function write(frame, onDone) {
   // Drop instead of queueing: a late frame is worse than a skipped one.
-  if (!writer || busy) { frame.close(); if (onDone) onDone(false); return; }
-  busy = true;
+  if (!writer || pending >= MAX_PENDING) { frame.close(); if (onDone) onDone(false); return; }
+  pending++;
   framesOut++;
-  const done = (ok) => { busy = false; if (onDone) onDone(ok); };
+  const done = (ok) => { pending--; if (onDone) onDone(ok); };
   writer.write(frame).then(() => done(true), () => done(false));
 }
 
