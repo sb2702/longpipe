@@ -111,7 +111,17 @@ async function main() {
     $remote.requestVideoFrameCallback(rt)
   }
   const stats = []
-  const statTimer = setInterval(async () => { stats.push(await pipeline.getStats()) }, 1000)
+  const sends = []   // with call=1: what pc1 actually encoded (size, fps, why WebRTC limited it)
+  const statTimer = setInterval(async () => {
+    stats.push(await pipeline.getStats())
+    if (call) {
+      const [sent, recv] = await Promise.all([call.pc1.getStats(), call.pc2.getStats()])
+      const o = {}
+      sent.forEach((r) => { if (r.type === 'outbound-rtp' && r.kind === 'video') Object.assign(o, { w: r.frameWidth, h: r.frameHeight, fps: r.framesPerSecond, limit: r.qualityLimitationReason }) })
+      recv.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'video') Object.assign(o, { rw: r.frameWidth, rh: r.frameHeight }) })
+      sends.push(o)
+    }
+  }, 1000)
   await new Promise((r) => setTimeout(r, SECS))
   stop = true
   clearInterval(lagTimer); clearInterval(statTimer); po?.disconnect()
@@ -132,6 +142,12 @@ async function main() {
     latencyMs: mean('latencyMs'),
     finalPreset: last.preset, finalBackend: last.backend, finalOut: last.outputSize ? `${last.outputSize.w}x${last.outputSize.h}` : undefined,
     statsSeries: stats.map((s) => `${s.fps}${s.preset !== stats[0].preset ? '/' + s.preset : ''}${s.outputSize && s.outputSize.w !== stats[0].outputSize?.w ? '@' + s.outputSize.w : ''}`),
+    sent: sends.length ? {
+      size: [...new Set(sends.map((o) => `${o.w}x${o.h}`))].join(' → '),
+      fps: r1(sends.reduce((a, o) => a + (o.fps ?? 0), 0) / sends.length),
+      received: [...new Set(sends.map((o) => `${o.rw}x${o.rh}`))].join(' → '),
+      limit: [...new Set(sends.map((o) => o.limit))].join(' → '),
+    } : undefined,
     jank: { lagMax: Math.round(Math.max(0, ...lags)), lagP95: Math.round(pct(lags, 0.95)), longTaskMs: Math.round(longTaskMs), longTasks },
   }
   show(result)
