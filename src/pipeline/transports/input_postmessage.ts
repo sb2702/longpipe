@@ -78,7 +78,10 @@ export function setupPostMessageInput(inputStream: MediaStream): PostMessageInpu
     try {
       // VideoFrame.timestamp is microseconds; rVFC's mediaTime is seconds.
       frame = new VideoFrame(video, { timestamp: meta.mediaTime * 1_000_000 })
-      const orientation = TUNING.simulateHiddenOrientation ?? probe?.measure(frame)
+      const orientation = TUNING.simulateHiddenOrientation ?? (probe ? probe.measure(frame) : undefined)
+      // Orientation not known yet (a camera just started): hold this frame
+      // rather than send it sideways (orientation_probe.ts, HOLD_MS).
+      if (orientation === null) { frame.close(); frame = null; rvfc(tick); return }
       // sentAt: absolute time (worker clocks have their own timeOrigin) — the
       // start of getStats().latencyMs.
       mainPort.postMessage({ frame, orientation, sentAt: performance.timeOrigin + performance.now() }, [frame])
