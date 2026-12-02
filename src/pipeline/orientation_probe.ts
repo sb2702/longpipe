@@ -89,36 +89,66 @@ const gridSize = (w: number, h: number) => w >= h
   : { w: Math.max(1, Math.round(GRID * w / h)), h: GRID }
 
 export interface OrientationProbe {
-  // The orientation to apply to `frame` (captured from `video` this tick).
-  measure(frame: VideoFrame): Orientation
+  // The orientation to apply to `frame` (captured from `video` this tick), or
+  // null while it isn't known yet: hold the frame rather than send it with a
+  // guess (see HOLD_MS).
+  measure(frame: VideoFrame): Orientation | null
+}
+
+// A new camera (start, or every setInputStream()) used to begin at "no
+// rotation": its first frames went out sideways, the renderer rebuilt for
+// landscape, then again for portrait a moment later (issue #4). Now frames
+// are held until the first measurement, for at most HOLD_MS (far below the
+// stall detector's 3 s); after that the current guess is used.
+const HOLD_MS = 1000
+// Once measured, switching to a DIFFERENT orientation needs a second
+// measurement CONFIRM_MS later that agrees: one odd reading while a camera
+// (re)starts can't flip the output.
+const CONFIRM_MS = 250
+// A failed measurement (a frame invalidated mid-restart, a canvas error) no
+// longer disables the probe for good: retry after RETRY_MS, give up after
+// MAX_ERRORS failures in a row.
+const RETRY_MS = 2000
+const MAX_ERRORS = 5
+
+export interface OrientationProbeOptions {
+  now?: () => number   // injectable clock (tests)
 }
 
 export function createOrientationProbe(
   video: HTMLVideoElement,
   log?: (...a: unknown[]) => void,
+  opts: OrientationProbeOptions = {},
 ): OrientationProbe {
+  const clock = opts.now ?? (() => performance.now())
+  const createdAt = clock()
   let current: Orientation = IDENTITY_ORIENTATION
+  let measured = false
+  let pending: Orientation | null = null
   let lastAt = -Infinity
   let lastKey = ''
   let ctxU: OffscreenCanvasRenderingContext2D | null = null
   let ctxS: OffscreenCanvasRenderingContext2D | null = null
-  let broken = false
+  let errors = 0
+  let retryAt = -Infinity
 
   const read = (ctx: OffscreenCanvasRenderingContext2D, src: CanvasImageSource, w: number, h: number) => {
     ctx.canvas.width = w; ctx.canvas.height = h
     ctx.drawImage(src, 0, 0, w, h)
     return normalizedLuma(ctx.getImageData(0, 0, w, h).data, w, h)
   }
+  const answer = (now: number): Orientation | null =>
+    measured || errors >= MAX_ERRORS || now - createdAt >= HOLD_MS ? current : null
 
   return {
     measure(frame) {
-      if (broken) return current
+      const now = clock()
+      if (errors >= MAX_ERRORS || now < retryAt) return answer(now)
       const vw = video.videoWidth, vh = video.videoHeight
       const fw = frame.displayWidth, fh = frame.displayHeight
-      if (!vw || !vh || !fw || !fh) return current
+      if (!vw || !vh || !fw || !fh) return answer(now)
       const key = `${vw}x${vh}/${fw}x${fh}`
-      const now = performance.now()
-      if (key === lastKey && now - lastAt < PERIOD_MS) return current
+      if (key === lastKey && now - lastAt < PERIOD_MS) return answer(now)
       lastKey = key
       lastAt = now
       // Square-ish frames can't tell the axis from sizes: treat as not transposed
@@ -130,6 +160,7 @@ export function createOrientationProbe(
         const gu = gridSize(vw, vh), gs = gridSize(fw, fh)
         const upright = read(ctxU, video, gu.w, gu.h)
         const source  = read(ctxS, frame, gs.w, gs.h)
+        errors = 0
         if (!upright || !source) {
           // Flat scene (dark room, lens covered): keep going; if the sizes say
           // the axis changed, at least get the axis right.
@@ -137,21 +168,33 @@ export function createOrientationProbe(
             current = { rotation: transposed ? 90 : 0, flip: current.flip }
             log?.('orientation (inconclusive, axis from sizes):', current)
           }
+          measured = true
+          pending = null
           lastAt = now - PERIOD_MS + 200   // retry soon
           return current
         }
         const r = chooseOrientation(upright, source, transposed, current)
-        if (!sameOrientation(r.orientation, current)) {
-          log?.('orientation', current, '→', r.orientation, 'video', vw, vh, 'frame', fw, fh,
-            r.errors.map(e => `${e.o.rotation}${e.o.flip ? 'f' : ''}:${e.err.toFixed(3)}`).join(' '))
+        const errs = () => r.errors.map(e => `${e.o.rotation}${e.o.flip ? 'f' : ''}:${e.err.toFixed(3)}`).join(' ')
+        if (sameOrientation(r.orientation, current)) {
+          pending = null
+        } else if (!measured || (pending && sameOrientation(pending, r.orientation))) {
+          log?.('orientation', current, '→', r.orientation, measured ? '(confirmed)' : '(first)', 'video', vw, vh, 'frame', fw, fh, errs())
           current = r.orientation
+          pending = null
+        } else {
+          log?.('orientation: candidate', r.orientation, 'video', vw, vh, 'frame', fw, fh, errs(), '(confirming)')
+          pending = r.orientation
+          lastAt = now - PERIOD_MS + CONFIRM_MS   // measure again shortly
         }
+        measured = true
       } catch (err) {
-        // A canvas that can't be drawn/read (tainting, OOM): stop measuring.
-        broken = true
-        log?.('orientation probe disabled:', err)
+        // A canvas that can't be drawn/read (a frame invalidated mid-restart,
+        // tainting, OOM): retry later; stop after MAX_ERRORS in a row.
+        errors++
+        retryAt = now + RETRY_MS
+        log?.(errors >= MAX_ERRORS ? 'orientation probe disabled after repeated errors:' : 'orientation probe error (will retry):', err)
       }
-      return current
+      return answer(now)
     },
   }
 }
