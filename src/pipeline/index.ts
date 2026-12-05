@@ -70,10 +70,17 @@ function createWorker(): Worker {
     const blob = new Blob([WORKER_SOURCE], { type: 'application/javascript' })
     const url = URL.createObjectURL(blob)
     const worker = new Worker(url, { type: 'module' })
-    // The worker spec consumes the URL synchronously during construction,
-    // so we can revoke immediately to free the Blob without affecting the
-    // already-spawned worker. Skip if you ever see init failures here.
-    URL.revokeObjectURL(url)
+    // Revoke only once the worker has started (its first message or error),
+    // never right away: older Chromium (seen on Chrome 101, Android 8.1)
+    // fetches a MODULE worker's script asynchronously, so revoking here made
+    // it fail to load ("uncaught exception / script failed to load", no
+    // message) and the pipeline fell back to raw video. Classic workers
+    // aren't affected. The timeout only frees the Blob if neither fires.
+    let revoked = false
+    const revoke = () => { if (!revoked) { revoked = true; URL.revokeObjectURL(url) } }
+    worker.addEventListener('message', revoke, { once: true })
+    worker.addEventListener('error', revoke, { once: true })
+    setTimeout(revoke, 60_000)
     return worker
   }
   return new Worker(new URL('./worker/index.ts', import.meta.url), { type: 'module' })
