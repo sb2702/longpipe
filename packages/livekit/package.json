@@ -1,6 +1,6 @@
 {
   "name": "@longpipe/livekit",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Longpipe video effects (background blur, virtual backgrounds, touch-up, reframe, denoise) as LiveKit track processors.",
   "type": "module",
   "sideEffects": false,
