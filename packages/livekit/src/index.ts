@@ -31,6 +31,17 @@ function backgroundFor(m: BackgroundMode): BackgroundInput {
 
 // Put a track the processor swapped in by itself (not inside init/restart, where
 // LiveKit does this) on the senders and local preview elements.
+// livekit-client passes `localTrack` to init()/restart() only from 2.25.0.
+// Without it, a replacement output track (e.g. Safari after a GPU-worker
+// crash) can't reach the sender or the self view. Older clients: call
+// processor.setLocalTrack(localTrack) after setProcessor().
+let warnedNoLocal = false
+function warnIfNoLocal(local: LocalTrack | undefined) {
+  if (local || warnedNoLocal) return
+  warnedNoLocal = true
+  console.warn('[longpipe/livekit] livekit-client < 2.25 did not pass localTrack; call processor.setLocalTrack(localTrack) after setProcessor() so a replaced output track reaches the call')
+}
+
 async function swapProcessedTrack(local: LocalTrack | undefined, track: MediaStreamTrack, previous?: MediaStreamTrack) {
   if (!local) return
   await local.sender?.replaceTrack(track).catch(() => {})
@@ -55,8 +66,13 @@ export class LongpipeVideoProcessor implements TrackProcessor<Track.Kind.Video> 
   /** The running EffectsPipeline (after `setProcessor`): `setTouchup`, `setReframe`, `getStats`, `ready`… */
   get pipeline(): EffectsPipeline | undefined { return this._pipeline }
 
+
+  /** For livekit-client < 2.25 (which doesn't pass `localTrack` to processors): call after `setProcessor()`. */
+  setLocalTrack(localTrack: LocalTrack): void { this.local = localTrack }
+
   async init({ track, localTrack }: ProcessorOptions<Track.Kind.Video>): Promise<void> {
-    this.local = localTrack
+    this.local = localTrack ?? this.local
+    warnIfNoLocal(this.local)
     this.build(track)
   }
 
@@ -151,8 +167,13 @@ export class LongpipeDenoiseProcessor implements TrackProcessor<Track.Kind.Audio
 
   get denoiser(): AudioDenoiser | undefined { return this._denoiser }
 
+
+  /** For livekit-client < 2.25 (which doesn't pass `localTrack` to processors): call after `setProcessor()`. */
+  setLocalTrack(localTrack: LocalTrack): void { this.local = localTrack }
+
   async init({ track, localTrack }: AudioProcessorOptions): Promise<void> {
-    this.local = localTrack
+    this.local = localTrack ?? this.local
+    warnIfNoLocal(this.local)
     this.build(track)
   }
 
