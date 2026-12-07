@@ -233,6 +233,71 @@ describe('camera track ended', () => {
   })
 })
 
+// Issue #12: an app parks the input on a frameless placeholder (camera off)
+// and switches back with setInputStream(). Idle input is not a stall.
+describe('parked input (issue #12)', () => {
+  // A canvas stream that never produces a frame after the first.
+  function placeholder() {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 360
+    const ctx = c.getContext('2d')!; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 640, 360)
+    const s = c.captureStream(0)
+    cleanup.push(() => s.getTracks().forEach(t => t.stop()))
+    return s
+  }
+
+  it('park/unpark cycles with held first frames (Safari-like) do not fire worker-crash', async () => {
+    TUNING.forceTopology = { input: 'rvfc-postmessage', output: 'bitmap-shuttle' }
+    // Safari: no VideoFrame.rotation, so the orientation probe holds a new
+    // camera's first frames (up to 1 s) while the input counter advances.
+    const desc = Object.getOwnPropertyDescriptor(VideoFrame.prototype, 'rotation')
+    if (desc) {
+      delete (VideoFrame.prototype as { rotation?: unknown }).rotation
+      cleanup.push(() => Object.defineProperty(VideoFrame.prototype, 'rotation', desc))
+    }
+    expect('rotation' in VideoFrame.prototype).toBe(false)
+    const { pipeline, log } = start()
+    await pipeline.ready
+    await sleep(1500)
+    // Before the fix about one cycle in three or five fired it (timing-dependent): run six.
+    for (let i = 0; i < 6; i++) {
+      await pipeline.setInputStream(placeholder())
+      await sleep(4000)   // longer than stallMs
+      const cam = syntheticCamera(30)
+      cleanup.push(() => cam.stop())
+      await pipeline.setInputStream(cam.stream)
+      await sleep(2500)
+    }
+    expect(log.types()).not.toContain('worker-crash')
+    const st = await pipeline.getStats()
+    expect(st.restarts).toBe(0)
+    expect(st.status).toBe('running')
+  }, 90_000)
+
+  it('a real stall is still caught: camera delivering, worker output frozen → worker-crash after ~stallMs', async () => {
+    // rvfc input: main counts the camera's frames itself (a canvas track has
+    // no MediaStreamTrack.stats, so on mstp the stall check has no counter).
+    TUNING.forceTopology = { input: 'rvfc-postmessage', output: 'bitmap-shuttle' }
+    TUNING.watchdogMs = 60_000   // heartbeats keep coming: only the stall check can fire
+    const { pipeline, log, recovered } = start()
+    await pipeline.ready
+    await sleep(1500)
+    // Freeze the worker's output counter as main sees it (heartbeats still
+    // arrive, framesOut stops moving): what a wedged GPU queue looks like.
+    const p = pipeline as unknown as { onHeartbeat(gen: number, framesOut: number): void; lastFramesOut: number }
+    const real = p.onHeartbeat.bind(pipeline)
+    p.onHeartbeat = (gen) => real(gen, p.lastFramesOut)
+    const frozenAt = performance.now()
+    const e = await log.waitFor('worker-crash', 10_000)
+    const after = performance.now() - frozenAt
+    expect(e.message).toMatch(/stalled/)
+    // The clock runs from the last real output (≤ one heartbeat before the freeze).
+    expect(after).toBeGreaterThanOrEqual(TUNING.stallMs - TUNING.heartbeatMs)
+    expect(after).toBeLessThan(TUNING.stallMs + 5_000)
+    await waitUntil(() => recovered.length > 0, 10_000, 'onRecovered')
+    expect(recovered[0]).toMatchObject({ reason: 'worker-crash' })
+  }, 45_000)
+})
+
 describe('control calls', () => {
   it('a failing call rejects typed, fires non-fatal onError, pipeline keeps running', async () => {
     const { pipeline, out, log } = start()

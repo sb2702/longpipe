@@ -469,6 +469,7 @@ export class Pipeline implements PromiseLike<Pipeline> {
   private lastHeartbeat = 0
   private lastFramesOut = -1
   private lastProgressAt = 0
+  private lastInputSeen: number | null = null
   private inputAtProgress: number | null = null
   private readonly meter: InputRateMeter
   private unwatchInput: (() => void) | null = null
@@ -990,6 +991,14 @@ export class Pipeline implements PromiseLike<Pipeline> {
     }
     // Stall: the camera kept delivering but the worker's output didn't move.
     const inputNow = this.meter.totalFrames()
+    // Input idle (parked on a frameless placeholder, frozen camera) or its
+    // counter changed source (setInputStream): idle time is not a stall.
+    if (inputNow === null || inputNow === this.lastInputSeen
+        || this.inputAtProgress === null || inputNow < this.inputAtProgress) {
+      this.lastProgressAt  = now
+      this.inputAtProgress = inputNow
+    }
+    this.lastInputSeen = inputNow
     if (inputNow !== null && this.inputAtProgress !== null
         && inputNow - this.inputAtProgress >= 5 && now - this.lastProgressAt > TUNING.stallMs) {
       this.recover('worker-crash', `worker output stalled for ${Math.round(now - this.lastProgressAt)} ms while the camera kept delivering`)
@@ -1061,6 +1070,7 @@ export class Pipeline implements PromiseLike<Pipeline> {
     this.inputStream = stream
     this.watchInputTrack()
     this.meter.reset()
+    this.resetStallClock()
 
     // Main-side raw passthrough (if active) follows the new camera.
     const mainRaw = this.status === 'recovering'
@@ -1089,6 +1099,17 @@ export class Pipeline implements PromiseLike<Pipeline> {
     if (gen !== this.gen) { next.cleanup(); return }
     this.input?.cleanup()
     this.input = next
+    // The frame counter only switches source here, after the worker's
+    // round trip (slow on phones): restart the stall clock from now.
+    this.resetStallClock()
+  }
+
+  // A new input: its first frames may be held (orientation probe) and its
+  // counter starts again; neither is a stall.
+  private resetStallClock(): void {
+    this.lastProgressAt  = performance.now()
+    this.inputAtProgress = null
+    this.lastInputSeen   = null
   }
 
   // ── Control calls ─────────────────────────────────────────────────────────
