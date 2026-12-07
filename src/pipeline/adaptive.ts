@@ -97,6 +97,14 @@ export class AdaptiveController {
 
     if (now - this.lastSwapAt < COOLDOWN_MS) return
 
+    // Input delivering no frames (camera parked on a placeholder, paused):
+    // there is nothing to render, so fps=0 says nothing about the GPU.
+    const inputFps = this.opts.getInputFps?.() ?? null
+    if (inputFps !== null && inputFps < 1) {
+      this.overshootStart = 0; this.headroomStart = 0; this.onTargetStart = 0
+      return
+    }
+
     const stats  = await this.opts.getStats()
     const target = this.targetFps()
 

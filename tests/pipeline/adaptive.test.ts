@@ -43,6 +43,11 @@ describe('AdaptiveController target = min(measured input fps, 30)', () => {
     expect(await run(15, 8)).toEqual(['small'])
   })
 
+  it('input delivering no frames (parked, issue #12) is not overload: no downgrade', async () => {
+    expect(await run(0, 0)).toEqual([])
+    expect(await run(0.5, 0)).toEqual([])
+  })
+
   it('targetFps is capped at 30 and clamped for near-zero rates', () => {
     const mk = (fps: number) => new AdaptiveController({
       backendKind: 'webgl', initialModel: 'small', getInputFps: () => fps,
