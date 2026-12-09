@@ -84,6 +84,94 @@ describe('InputRateMeter on a 15 fps synthetic source', () => {
   })
 })
 
+// Issue #12 on Chromium: mstp input, a canvas.captureStream(0) placeholder.
+// Main has no frame counter and the track no stats, so these go through the
+// real InputRateMeter (0.0.28's test injected getInputFps and missed it).
+describe('InputRateMeter without a main-side counter (mstp path, issue #12)', () => {
+  // A track with no stats and the given negotiated frame rate.
+  const fakeTrack = (frameRate: number | undefined) =>
+    ({ getSettings: () => (frameRate === undefined ? {} : { frameRate }) }) as unknown as MediaStreamTrack
+
+  // The controller fed by a real meter; heartbeat(idleMs) once per tick.
+  async function runMeter(track: MediaStreamTrack, idleMs: (t: number) => number | undefined, renderedFps: number, seconds = 60) {
+    const meter = new InputRateMeter(() => track, () => undefined)
+    const swaps: string[] = []
+    const t0 = 1_000_000
+    const c = new AdaptiveController({
+      backendKind: 'webgpu', initialModel: 'medium', getInputFps: () => meter.fps(),
+      fetchWeights: async () => new ArrayBuffer(8), getStats: async () => stats(renderedFps),
+      swapPreset: async (p) => { swaps.push(typeof p === 'string' ? p : p.model) },
+    }, t0)
+    for (let t = 0; t <= seconds * 1000; t += 2000) {
+      meter.noteWorkerInput(idleMs(t))
+      meter.sample()
+      await c.tick(t0 + t)
+    }
+    return { swaps, meter }
+  }
+
+  it('track frameRate 0 and no heartbeat yet → 0, not null', () => {
+    const meter = new InputRateMeter(() => fakeTrack(0), () => undefined)
+    meter.sample()
+    expect(meter.fps()).toBe(0)
+  })
+
+  it('nothing known → null (unknown), not 0', () => {
+    const meter = new InputRateMeter(() => fakeTrack(undefined), () => undefined)
+    meter.sample()
+    expect(meter.fps()).toBeNull()
+    meter.noteWorkerInput(0)   // worker reading frames: still no rate
+    expect(meter.fps()).toBeNull()
+  })
+
+  it('heartbeat-fed: the worker waiting on the input ≥ 1.5 s → 0; frames flowing → the negotiated rate', () => {
+    const meter = new InputRateMeter(() => fakeTrack(30), () => undefined)
+    meter.noteWorkerInput(4000)
+    expect(meter.fps()).toBe(0)
+    meter.noteWorkerInput(20)
+    expect(meter.fps()).toBe(30)
+    meter.noteWorkerInput(undefined)   // an old worker's heartbeat without the field
+    expect(meter.fps()).toBe(30)
+  })
+
+  it('frameRate 0 with frames flowing (an app calling requestFrame()) is not idle', () => {
+    const meter = new InputRateMeter(() => fakeTrack(0), () => undefined)
+    meter.noteWorkerInput(10, 100)
+    expect(meter.fps()).toBe(0)        // one report: no evidence of frames yet
+    meter.noteWorkerInput(10, 130)     // the worker read 30 more frames
+    expect(meter.fps()).toBeNull()
+    meter.noteWorkerInput(300, 130)    // just switched, waiting, nothing read
+    expect(meter.fps()).toBe(0)
+    meter.noteWorkerInput(5000, 131)
+    expect(meter.fps()).toBe(0)
+  })
+
+  it('reset / clearWorkerInput (new track) forget the old input', () => {
+    const meter = new InputRateMeter(() => fakeTrack(30), () => undefined)
+    meter.noteWorkerInput(9000)
+    expect(meter.fps()).toBe(0)
+    meter.reset()
+    expect(meter.fps()).toBe(30)
+    meter.noteWorkerInput(9000)
+    meter.clearWorkerInput()
+    expect(meter.fps()).toBe(30)
+  })
+
+  it('parked on captureStream(0) for 60 s (0 fps out): no downgrade', async () => {
+    expect((await runMeter(fakeTrack(0), () => undefined, 0)).swaps).toEqual([])
+    expect((await runMeter(fakeTrack(0), () => 30_000, 0)).swaps).toEqual([])
+  })
+
+  it('parked on a track that claims 30 fps but delivers nothing: no downgrade (worker idle)', async () => {
+    expect((await runMeter(fakeTrack(30), (t) => t + 1500, 0)).swaps).toEqual([])
+  })
+
+  it('a slow GPU (frames flowing, 12 of 30 fps rendered) still downgrades', async () => {
+    expect((await runMeter(fakeTrack(30), () => 5, 12, 30)).swaps).toEqual(['small'])
+    expect((await runMeter(fakeTrack(undefined), () => 5, 12, 30)).swaps).toEqual(['small'])
+  })
+})
+
 describe('AdaptiveController output resolution steps', () => {
   // xs (cheapest preset), a fps series by time → swaps + output scales applied.
   async function runXs(fpsAt: (t: number) => number, seconds: number) {

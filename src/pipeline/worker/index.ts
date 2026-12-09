@@ -81,6 +81,14 @@ const onFrame = (entry?: number) => {
 }
 let heartbeat: ReturnType<typeof setInterval> | null = null
 
+// Input side, also reported in the heartbeat: frames read from the input, and
+// since when the pipe has been waiting on the input for its next frame (0 when
+// not waiting). Main can't count frames on the mstp path, and a waiting read
+// is the one sure sign the input itself delivers nothing: frames read can't
+// tell a parked input from a slow GPU (MSTP drops frames nobody reads).
+let framesIn = 0
+let readWaitSince = 0
+
 // State held between handleInit and handleStartRender — the latter only
 // needs to know which preset the autotune chose (so it can pass it to
 // renderer.setPreset alongside the weights main fetched).
@@ -132,7 +140,11 @@ async function handleCommand(cmd: CmdName, data: unknown): Promise<unknown> {
 
 function startHeartbeat(ms: number): void {
   if (heartbeat) clearInterval(heartbeat)
-  heartbeat = setInterval(() => emit('heartbeat', { framesOut }), ms)
+  heartbeat = setInterval(() => emit('heartbeat', {
+    framesOut,
+    framesIn,
+    inputIdleMs: readWaitSince ? performance.now() - readWaitSince : 0,
+  }), ms)
 }
 
 // (Re)start the input → output pipe. The sink stays open across input swaps.
@@ -177,8 +189,10 @@ async function pump(input: ReadableStream<VideoFrame>, sink: WritableStream<Vide
     for (;;) {
       await writer.ready
       if (signal.aborted) return
-      const { value, done } = await reader.read()
+      readWaitSince = performance.now()
+      const { value, done } = await reader.read().finally(() => { readWaitSince = 0 })
       if (done) { ended = true; return }
+      framesIn++
       if (signal.aborted) { value.close(); return }
       try {
         await writer.write(value)

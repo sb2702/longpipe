@@ -1,6 +1,7 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { Pipeline } from '~/pipeline/index'
 import { TUNING } from '~/pipeline/tuning'
+import { AdaptiveController } from '~/pipeline/adaptive'
 import { LongpipeError, prefixMessage } from '~/pipeline/errors'
 import { PRESETS, resolveNamedPreset, type ModelName } from '~/pipeline/presets'
 import { syntheticCamera, frameCounter, stubWeights, restoreFetch, errorLog, SMALL, sleep, waitUntil } from '../helpers/pipeline'
@@ -296,6 +297,90 @@ describe('parked input (issue #12)', () => {
     await waitUntil(() => recovered.length > 0, 10_000, 'onRecovered')
     expect(recovered[0]).toMatchObject({ reason: 'worker-crash' })
   }, 45_000)
+})
+
+// Issue #12 retest on Chrome: the mstp input path (every Chromium user) had no
+// input counter, so a canvas.captureStream(0) placeholder read as an unknown
+// rate (null) instead of 0 and adaptive stepped all the way down while parked.
+describe('parked input on the mstp path (issue #12, Chromium)', () => {
+  // Turn adaptive on for a pipeline started on the fixture's fixed preset
+  // ('auto' would autotune to tiers the stub weights don't match), and count
+  // downgrade attempts without performing them.
+  function withAdaptive(pipeline: Pipeline) {
+    const p = pipeline as unknown as { adaptiveEligible: boolean; startAdaptive(): void; adaptive: AdaptiveController | null }
+    p.adaptiveEligible = true
+    p.startAdaptive()
+    expect(p.adaptive).not.toBeNull()
+    const proto = AdaptiveController.prototype as unknown as { tryDowngrade: (fps: number, now: number) => void }
+    const spy = vi.spyOn(proto, 'tryDowngrade').mockImplementation(() => {})
+    cleanup.push(() => spy.mockRestore())
+    return { downgrades: spy, adaptive: () => p.adaptive }
+  }
+
+  // Parks for `ms`, sampling getStats().inputFps every 2 s.
+  async function park(pipeline: Pipeline, stream: MediaStream, ms: number) {
+    cleanup.push(() => stream.getTracks().forEach(t => t.stop()))
+    await pipeline.setInputStream(stream)
+    const inputFps: (number | null)[] = []
+    for (let t = 0; t < ms; t += 2000) { await sleep(2000); inputFps.push((await pipeline.getStats()).inputFps) }
+    return inputFps
+  }
+
+  function canvasStream(fps: number) {
+    const c = document.createElement('canvas'); c.width = 640; c.height = 360
+    const ctx = c.getContext('2d')!; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 640, 360)
+    return c.captureStream(fps)   // never redrawn: no frames after the first
+  }
+
+  it('parked 60 s on canvas.captureStream(0): inputFps 0, no step down; camera back: frames flow, inputFps recovers', async () => {
+    TUNING.forceTopology = { input: 'mstp', output: 'mstg' }
+    const { pipeline, log, out } = start()
+    await pipeline.ready
+    const { downgrades, adaptive } = withAdaptive(pipeline)
+    const ctl = adaptive()
+    await sleep(1500)
+    downgrades.mockClear()   // count only what happens while parked
+
+    const parked = await park(pipeline, canvasStream(0), 62_000)
+    expect(parked.every(f => f === 0), `inputFps while parked: ${parked.map(String).join(',')}`).toBe(true)
+    expect(downgrades).not.toHaveBeenCalled()
+    expect(adaptive()).toBe(ctl)
+
+    const cam = syntheticCamera(30)
+    cleanup.push(() => cam.stop())
+    await pipeline.setInputStream(cam.stream)
+    await sleep(3000)
+    expect(await out.during(2000)).toBeGreaterThan(10)
+    const st = await pipeline.getStats()
+    expect(st.inputFps).toBeGreaterThan(20)
+    expect(st.status).toBe('running')
+    expect(st.restarts).toBe(0)
+    expect(log.types()).not.toContain('worker-crash')
+  }, 120_000)
+
+  it('parked on a track that claims 30 fps but sends nothing: the worker reports it idle, no step down', async () => {
+    TUNING.forceTopology = { input: 'mstp', output: 'mstg' }
+    const { pipeline, log, out } = start()
+    await pipeline.ready
+    const { downgrades } = withAdaptive(pipeline)
+    await sleep(1500)
+    downgrades.mockClear()
+
+    const stream = canvasStream(30)
+    expect(stream.getVideoTracks()[0].getSettings().frameRate).toBe(30)
+    const parked = await park(pipeline, stream, 30_000)
+    // The first sample can still be the negotiated rate (idle < 1.5 s).
+    expect(parked.slice(1).every(f => f === 0), `inputFps while parked: ${parked.map(String).join(',')}`).toBe(true)
+    expect(downgrades).not.toHaveBeenCalled()
+
+    const cam = syntheticCamera(30)
+    cleanup.push(() => cam.stop())
+    await pipeline.setInputStream(cam.stream)
+    await sleep(3000)
+    expect(await out.during(2000)).toBeGreaterThan(10)
+    expect((await pipeline.getStats()).inputFps).toBeGreaterThan(20)
+    expect(log.types()).not.toContain('worker-crash')
+  }, 90_000)
 })
 
 describe('control calls', () => {

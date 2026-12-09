@@ -204,8 +204,10 @@ export interface EventMap {
   stats:      RendererStats
   error:      WorkerErrorEvent
   // Liveness + progress, every TUNING.heartbeatMs. framesOut counts frames
-  // the worker wrote to the output (effect or raw).
-  heartbeat:  { framesOut: number }
+  // the worker wrote to the output (effect or raw), framesIn frames it read
+  // from the input; inputIdleMs is how long its read of the next input frame
+  // has been pending (0 when not waiting on the input).
+  heartbeat:  { framesOut: number; framesIn: number; inputIdleMs: number }
   // The input stream closed (camera ended / stopped).
   inputEnded: void
 }

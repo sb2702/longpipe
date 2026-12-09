@@ -654,6 +654,7 @@ export class Pipeline implements PromiseLike<Pipeline> {
     const input = this.pendingInput ?? setupInput(this.topology.input, this.inputStream)
     this.pendingInput = null
     this.input = input
+    this.meter.clearWorkerInput()
 
     if (!this.output.reusable && this.worker) {
       // transfer-capture's canvas went to a previous worker.
@@ -669,7 +670,7 @@ export class Pipeline implements PromiseLike<Pipeline> {
     this.worker = worker
     this.controller = controller
     controller.addPersistentListener('error',      (ev) => this.onWorkerError(gen, ev))
-    controller.addPersistentListener('heartbeat',  (hb) => this.onHeartbeat(gen, hb.framesOut))
+    controller.addPersistentListener('heartbeat',  (hb) => this.onHeartbeat(gen, hb.framesOut, hb.inputIdleMs, hb.framesIn))
     controller.addPersistentListener('inputEnded', () => { if (gen === this.gen) this.checkInputEnded() })
     this.lastHeartbeat = performance.now()
 
@@ -951,10 +952,12 @@ export class Pipeline implements PromiseLike<Pipeline> {
     this.emitError(new LongpipeError(ev.type, ev.message, { fatal: ev.fatal, source: ev.source, cause: ev.cause }))
   }
 
-  private onHeartbeat(gen: number, framesOut: number): void {
+  private onHeartbeat(gen: number, framesOut: number, inputIdleMs?: number, framesIn?: number): void {
     if (gen !== this.gen) return
     const now = performance.now()
     this.lastHeartbeat = now
+    // mstp: main can't count input frames; the worker says if it's idle.
+    this.meter.noteWorkerInput(inputIdleMs, framesIn)
     if (framesOut !== this.lastFramesOut) {
       this.lastFramesOut   = framesOut
       this.lastProgressAt  = now
@@ -1102,6 +1105,8 @@ export class Pipeline implements PromiseLike<Pipeline> {
     // The frame counter only switches source here, after the worker's
     // round trip (slow on phones): restart the stall clock from now.
     this.resetStallClock()
+    // Heartbeats sent before the worker switched described the old input.
+    this.meter.clearWorkerInput()
   }
 
   // A new input: its first frames may be held (orientation probe) and its
